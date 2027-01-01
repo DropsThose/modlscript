@@ -35,11 +35,7 @@ TOOLS: dict[str, Tool] = {
     "tor": Tool("tor", "tor", "tor", "Debian/Kali apt (torproject.org)"),
     "torsocks": Tool("torsocks", "torsocks", "torsocks", "Debian/Kali apt"),
     "ssh": Tool("ssh", "ssh", "openssh-client", "Debian/Kali apt"),
-    # Optional niceties; the tool works without them.
-    "macchanger": Tool(
-        "macchanger", "macchanger", "macchanger", "Debian/Kali apt",
-        optional=True, note="resets the MAC only when ethtool is absent",
-    ),
+    # Optional: only resetting a MAC needs it.
     "ethtool": Tool(
         "ethtool", "ethtool", "ethtool", "Debian/Kali apt",
         optional=True, note="reads the permanent MAC for reset",

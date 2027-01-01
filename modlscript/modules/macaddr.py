@@ -2,8 +2,7 @@
 
 The default path uses only `ip link` plus a locally-administered random MAC
 generated in Python, so no extra package is needed. Resetting reads the permanent
-MAC with `ethtool -P` and sets it with `ip link`; macchanger is used for the
-reset only if it is installed and ethtool is not.
+MAC with `ethtool -P` and sets it with `ip link`.
 """
 
 from __future__ import annotations
@@ -68,8 +67,6 @@ class MacModule(Module):
     def _reset(self, ctx: Context, iface: str) -> None:
         if ctx.which("ethtool"):
             self._reset_with_ethtool(ctx, iface)
-        elif ctx.which("macchanger"):
-            ctx.change_while_down(iface, ["macchanger", "-p", iface])
         else:
             ctx.ui.say(
                 "Reading the permanent MAC needs ethtool "

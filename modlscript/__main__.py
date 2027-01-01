@@ -33,7 +33,7 @@ def _all_required_tool_keys(modules) -> list[str]:
 def run_check(modules) -> int:
     print(render_banner())
     print("\nDependency check (official Debian/Kali packages):\n")
-    keys = _all_required_tool_keys(modules) + ["ssh", "macchanger", "ethtool"]
+    keys = _all_required_tool_keys(modules) + ["ssh", "ethtool"]
     status = deps.check(keys)
     for key in keys:
         path = status[key]

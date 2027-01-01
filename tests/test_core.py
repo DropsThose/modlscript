@@ -109,7 +109,7 @@ class DepsTests(unittest.TestCase):
 
     def test_optional_not_required(self):
         which = lambda b: None  # noqa: E731
-        self.assertEqual(deps.missing_required(["macchanger"], which=which), [])
+        self.assertEqual(deps.missing_required(["ethtool"], which=which), [])
 
     def test_install_hint_names_package(self):
         self.assertIn("apt install iw", deps.install_hint("iw"))
@@ -293,7 +293,7 @@ class MacResetTests(unittest.TestCase):
             is_root=True)
         with mock.patch.object(netutil, "read_sys_mac", return_value=current):
             MacModule().run(ctx)
-        changes = [a for a in argvs if "set" in a or a[0] == "macchanger"]
+        changes = [a for a in argvs if "set" in a]
         return changes, "\n".join(said)
 
     def test_sets_address_reported_by_ethtool(self):
@@ -320,10 +320,6 @@ class MacResetTests(unittest.TestCase):
                                     current=self.PERMANENT)
         self.assertEqual(changes, [])
         self.assertIn("already using", said)
-
-    def test_falls_back_to_macchanger(self):
-        changes, _ = self._reset(tools=("ip", "macchanger"))
-        self.assertIn(["macchanger", "-p", "ens33"], changes)
 
     def test_no_reader_names_ethtool(self):
         changes, said = self._reset(tools=("ip",))
