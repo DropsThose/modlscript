@@ -20,7 +20,6 @@ class Tool:
     binary: str       # the executable to look for on PATH
     package: str      # official package that provides it
     source: str       # where that package comes from
-    optional: bool = False
     note: str = ""
 
 
@@ -35,10 +34,9 @@ TOOLS: dict[str, Tool] = {
     "tor": Tool("tor", "tor", "tor", "Debian/Kali apt (torproject.org)"),
     "torsocks": Tool("torsocks", "torsocks", "torsocks", "Debian/Kali apt"),
     "ssh": Tool("ssh", "ssh", "openssh-client", "Debian/Kali apt"),
-    # Optional: only resetting a MAC needs it.
     "ethtool": Tool(
         "ethtool", "ethtool", "ethtool", "Debian/Kali apt",
-        optional=True, note="reads the permanent MAC for reset",
+        note="reads the permanent MAC for reset",
     ),
 }
 
@@ -51,13 +49,12 @@ def check(
     return {k: which(TOOLS[k].binary) for k in keys}
 
 
-def missing_required(
+def missing(
     keys: Iterable[str],
     which: Callable[[str], Optional[str]] = shutil.which,
 ) -> list[str]:
-    """Keys whose tool is required (not optional) and not found on PATH."""
-    return [k for k, path in check(keys, which).items()
-            if path is None and not TOOLS[k].optional]
+    """Keys whose tool is not found on PATH."""
+    return [k for k, path in check(keys, which).items() if path is None]
 
 
 def install_hint(key: str) -> str:

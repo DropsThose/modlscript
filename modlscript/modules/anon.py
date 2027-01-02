@@ -9,7 +9,9 @@ anonymizer scripts.
 
 from __future__ import annotations
 
-from .base import Context, Module, service_command
+from . import flag_lists as lists
+from .base import Command, Context, FlagMenu, Module, service_command
+from ..core.flags import Choice
 from ..core.netutil import Target
 
 IP_SERVICES = ("https://api.ipify.org", "https://ifconfig.co/ip")
@@ -33,33 +35,48 @@ Once you are logged in, Ctrl+C goes to the remote machine and will not
 close SSH or modlscript. If SSH hangs, press Enter, then ~ and a full stop.
 """
 
-STATUS_COMMAND = ["systemctl", "status", "tor", "--no-pager"]
-CHECK_COMMAND = ["torsocks", "curl", "-sSf", "--max-time", "30", "-w", "\\n", TOR_CHECK]
-
 # Stand for answers that have not been typed yet, in a preview.
 DOMAIN = Target("<domain>", "https://<domain>")
 LOGIN = Target("<host>", "", user="<user>")
 
 
-def ip_command(url: str) -> list[str]:
-    return ["curl", "-sSf", "--max-time", "6", "-w", "\\n", url]
+def status_command(flags: Choice) -> list[str]:
+    return ["systemctl", "status", "tor", "--no-pager", *flags.args()]
 
 
-def headers_command(target: Target) -> list[str]:
-    return ["torsocks", "curl", "-sSIL", target.url]
+def change_command(action: str, flags: Choice) -> list[str]:
+    return [*service_command(action, "tor"), *flags.args()]
 
 
-def whois_command(target: Target) -> list[str]:
-    return ["torsocks", "whois", target.host]
+def ip_command(url: str, flags: Choice) -> list[str]:
+    return ["curl", "-sSf", *flags.args(), "-w", "\\n", url]
 
 
-def nmap_command(host: str) -> list[str]:
-    return ["torsocks", "nmap", "-sT", "-Pn", "-n", "-F", host]
+def through_tor(flags: Choice, *command: str) -> list[str]:
+    """torsocks with its own ticked flags, then the command it runs."""
+    return ["torsocks", *flags.args(first=True), *command]
 
 
-def ssh_command(target: Target) -> list[str]:
+def check_command(flags: Choice) -> list[str]:
+    return through_tor(flags, *ip_command(TOR_CHECK, flags))
+
+
+def headers_command(target: Target, flags: Choice) -> list[str]:
+    return through_tor(flags, "curl", "-sSI", *flags.args(), target.url)
+
+
+def whois_command(target: Target, flags: Choice) -> list[str]:
+    return through_tor(flags, "whois", *flags.args(), target.host)
+
+
+def nmap_command(host: str, flags: Choice) -> list[str]:
+    # -sT -Pn -n keep the scan inside Tor, so they are not in the flag menu.
+    return through_tor(flags, "nmap", "-sT", "-Pn", "-n", *flags.args(), host)
+
+
+def ssh_command(target: Target, flags: Choice) -> list[str]:
     port = ["-p", str(target.port)] if target.port else []
-    return ["torsocks", "ssh", *port, target.login]
+    return through_tor(flags, "ssh", *flags.args(), *port, target.login)
 
 
 class AnonModule(Module):
@@ -69,8 +86,18 @@ class AnonModule(Module):
     required_tools = ("tor", "torsocks")
 
     def run(self, ctx: Context) -> None:
+        menus = {
+            0: ctx.flag_menu("Show current public IP", lists.CURL_IP, {"--max-time": "6"},
+                             self._ip_commands),
+            1: ctx.flag_menu("Tor service status", lists.SERVICE_STATUS, {},
+                             lambda flags: [status_command(flags)]),
+            2: ctx.flag_menu("Start Tor service", lists.SERVICE_CHANGE, {},
+                             lambda flags: [change_command("start", flags)]),
+            3: ctx.flag_menu("Stop Tor service", lists.SERVICE_CHANGE, {},
+                             lambda flags: [change_command("stop", flags)]),
+        }
         while True:
-            choice = ctx.ui.menu(
+            choice = ctx.menu(
                 self.title,
                 [
                     "Show current public IP",
@@ -79,84 +106,92 @@ class AnonModule(Module):
                     "Stop Tor service",
                     "Actions through Tor",
                 ],
+                # The actions have a menu of their own, which checks their tools.
+                needs_tools=[("curl",), ("tor",), ("tor",), ("tor",), ()],
+                flag_menus=menus,
             )
             if choice == -1:
                 return
             if choice == 0:
-                self._public_ip(ctx)
+                self._public_ip(ctx, menus[0])
             elif choice == 1:
-                ctx.preview(STATUS_COMMAND)
-                ctx.runner.run(STATUS_COMMAND)
-            elif choice == 2:
-                self._service(ctx, "start")
-            elif choice == 3:
-                self._service(ctx, "stop")
+                ctx.preview(*menus[1].commands())
+                ctx.runner.run(status_command(menus[1].choice))
+            elif choice in (2, 3):
+                ctx.preview(*menus[choice].commands())
+                ctx.service("start" if choice == 2 else "stop", "tor",
+                            flags=menus[choice].choice.args())
             elif choice == 4:
                 self._tor_menu(ctx)
 
-    def _service(self, ctx: Context, action: str) -> None:
-        ctx.preview(service_command(action, "tor"))
-        ctx.service(action, "tor")
+    @staticmethod
+    def _ip_commands(flags: Choice) -> list[Command]:
+        first, second = (ip_command(url, flags) for url in IP_SERVICES)
+        return [first, (second, "only if the first one fails")]
 
-    def _public_ip(self, ctx: Context) -> None:
-        if not self.tools_ready(ctx, ("curl",)):
-            return
-        first, second = map(ip_command, IP_SERVICES)
-        ctx.preview(first, (second, "only if the first one fails"))
+    def _public_ip(self, ctx: Context, menu: FlagMenu) -> None:
+        ctx.preview(*menu.commands())
         ctx.ui.say("Your public IP is the address printed below.")
-        for command in (first, second):
+        for url in IP_SERVICES:
             # curl prints the address itself, so q can stop it like any command.
-            res = ctx.runner.run(command)
+            res = ctx.runner.run(ip_command(url, menu.choice))
             if res.ok or res.stopped or res.skipped:
                 return
         ctx.ui.say("Could not determine public IP (no network or services unreachable).")
 
     def _tor_menu(self, ctx: Context) -> None:
+        # Name, tool, flags, those ticked at first, the command for a preview, the action.
         actions = (
-            ("Check Tor and show your Tor IP", "curl", self._tor_check),
-            ("HTTP response headers", "curl", self._tor_headers),
-            ("WHOIS registration", "whois", self._tor_whois),
-            ("Port scan (top 100 ports)", "nmap", self._tor_nmap),
-            ("SSH to a host", "ssh", self._tor_ssh),
+            ("Check Tor and show your Tor IP", "curl", lists.TOR_CHECK, {"--max-time": "30"},
+             check_command, self._tor_check),
+            ("HTTP response headers", "curl", lists.TOR_CURL, {"-L": ""},
+             lambda flags: headers_command(DOMAIN, flags), self._tor_headers),
+            ("WHOIS registration", "whois", lists.TOR_WHOIS, {},
+             lambda flags: whois_command(DOMAIN, flags), self._tor_whois),
+            ("Port scan (top 100 ports)", "nmap", lists.TOR_NMAP, {"-F": ""},
+             lambda flags: nmap_command("<target>", flags), self._tor_nmap),
+            ("SSH to a host", "ssh", lists.TOR_SSH, {},
+             lambda flags: (ssh_command(LOGIN, flags), "plus -p <port> if you type one"),
+             self._tor_ssh),
         )
+        menus = {i: ctx.flag_menu(f"{name}, through Tor", offered, ticked,
+                                  lambda flags, build=build: [build(flags)])
+                 for i, (name, _, offered, ticked, build, _) in enumerate(actions)}
         while True:
-            choice = ctx.ui.menu("Actions through Tor", [name for name, _, _ in actions])
+            choice = ctx.menu("Actions through Tor", [action[0] for action in actions],
+                              needs_tools=[("torsocks", action[1]) for action in actions],
+                              flag_menus=menus)
             if choice == -1:
                 return
-            _, tool, action = actions[choice]
-            if self.tools_ready(ctx, ("torsocks", tool)):
-                action(ctx)
+            ctx.preview(*menus[choice].commands())
+            actions[choice][5](ctx, menus[choice])
 
-    def _tor_check(self, ctx: Context) -> None:
-        ctx.preview(CHECK_COMMAND)
+    def _tor_check(self, ctx: Context, menu: FlagMenu) -> None:
         ctx.ui.say("IsTor should be true. IP is the address other sites see.")
-        ctx.runner.run(CHECK_COMMAND)
+        ctx.runner.run(check_command(menu.choice))
 
-    def _tor_headers(self, ctx: Context) -> None:
-        ctx.preview(headers_command(DOMAIN))
-        target = ctx.ask_target("Domain or host: ")
+    def _tor_headers(self, ctx: Context, menu: FlagMenu) -> None:
+        target = ctx.ask_target("Domain or host: ", tor=True, flag_menu=menu)
         if target:
-            ctx.runner.run(headers_command(target))
+            ctx.run(menu, headers_command(target, menu.choice))
 
-    def _tor_whois(self, ctx: Context) -> None:
-        ctx.preview(whois_command(DOMAIN))
-        target = ctx.ask_target("Domain or host: ")
+    def _tor_whois(self, ctx: Context, menu: FlagMenu) -> None:
+        target = ctx.ask_target("Domain or host: ", tor=True, flag_menu=menu)
         if target:
-            ctx.runner.run(whois_command(target))
+            ctx.run(menu, whois_command(target, menu.choice))
 
-    def _tor_nmap(self, ctx: Context) -> None:
-        ctx.preview(nmap_command("<target>"))
-        target = ctx.ask_target("Target (IP, CIDR, or host): ", host_networks=True)
+    def _tor_nmap(self, ctx: Context, menu: FlagMenu) -> None:
+        target = ctx.ask_target("Target (IP, CIDR, or host): ", host_networks=True,
+                                tor=True, flag_menu=menu)
         if not target:
             return
         ctx.ui.say(NMAP_WARNING)
         if ctx.ui.confirm("Scan anyway?", default=False):
-            ctx.runner.run(nmap_command(target.host))
+            ctx.run(menu, nmap_command(target.host, menu.choice))
 
-    def _tor_ssh(self, ctx: Context) -> None:
-        ctx.preview((ssh_command(LOGIN), "plus -p <port> if you type one"))
-        target = ctx.ask_target("SSH to (e.g. user@example.com): ", login=True)
+    def _tor_ssh(self, ctx: Context, menu: FlagMenu) -> None:
+        target = ctx.ask_target("SSH to (e.g. user@example.com): ", login=True, flag_menu=menu)
         if not target:
             return
         ctx.ui.say(SSH_HELP)
-        ctx.runner.run(ssh_command(target), interactive=True)
+        ctx.run(menu, ssh_command(target, menu.choice), interactive=True)

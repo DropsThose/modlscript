@@ -7,12 +7,15 @@ MAC with `ethtool -P` and sets it with `ip link`.
 
 from __future__ import annotations
 
-from .base import INTERFACE, Context, Module, while_down
+from typing import Optional, Sequence
+
+from .base import INTERFACE, Context, FlagMenu, Module, while_down
+from .flag_lists import IP_LINK
 from ..core import netutil
 
 
-def show_command(iface: str) -> list[str]:
-    return ["ip", "-brief", "link", "show", "dev", iface]
+def show_command(iface: str, flags: Sequence[str] = ("-brief",)) -> list[str]:
+    return ["ip", *flags, "link", "show", "dev", iface]
 
 
 def address_command(iface: str, mac: str) -> list[str]:
@@ -30,8 +33,8 @@ class MacModule(Module):
     required_tools = ("ip",)
 
     def run(self, ctx: Context) -> None:
-        if not self.tools_ready(ctx):
-            return
+        menu = ctx.flag_menu("Show current MAC", IP_LINK, {"-brief": ""},
+                             lambda flags: [show_command(INTERFACE, flags.args())])
         while True:
             choice = ctx.menu(
                 self.title,
@@ -41,24 +44,23 @@ class MacModule(Module):
                     "Set a specific MAC",
                     "Reset to permanent MAC",
                 ],
+                needs_tools=[("ip",), ("ip",), ("ip",), ("ip", "ethtool")],
                 needs_sudo=(1, 2, 3),
+                flag_menus={0: menu},
             )
             if choice == -1:
                 return
-            if choice == 3 and not ctx.which("ethtool"):
-                ctx.ui.say(
-                    "Reading the permanent MAC needs ethtool "
-                    "(sudo apt install ethtool). Nothing was changed."
-                )
-                continue
             # Picked now so that the preview can show the real address.
             new_mac = netutil.random_mac() if choice == 1 else ""
-            self._preview(ctx, choice, new_mac)
-            iface = self._pick_interface(ctx)
+            if choice == 0:
+                ctx.preview(*menu.commands())
+            else:
+                self._preview(ctx, choice, new_mac)
+            iface = self._pick_interface(ctx, menu if choice == 0 else None)
             if not iface:
                 continue
             if choice == 0:
-                self._show(ctx, iface)
+                self._show(ctx, iface, menu.choice.args())
             elif choice == 1:
                 self._set(ctx, iface, new_mac)
             elif choice == 2:
@@ -71,24 +73,24 @@ class MacModule(Module):
                 self._reset(ctx, iface)
 
     def _preview(self, ctx: Context, choice: int, new_mac: str) -> None:
-        commands = [show_command(INTERFACE)]
-        if choice != 0:
-            mac = new_mac or ("<MAC>" if choice == 2 else "<permanent MAC>")
-            commands = while_down(INTERFACE, address_command(INTERFACE, mac)) + commands
+        mac = new_mac or ("<MAC>" if choice == 2 else "<permanent MAC>")
+        commands = [*while_down(INTERFACE, address_command(INTERFACE, mac)),
+                    show_command(INTERFACE)]
         if choice == 3:
             note = "the rest only runs if this finds a different address"
             commands = [(permanent_command(INTERFACE), note), *commands]
         ctx.preview(*commands)
 
-    def _pick_interface(self, ctx: Context) -> str | None:
-        return ctx.ask_value("Interface (e.g. wlan0): ", history="interface")
+    def _pick_interface(self, ctx: Context, menu: Optional[FlagMenu] = None) -> str | None:
+        return ctx.ask_value("Interface (e.g. wlan0): ", history="interface", back="0",
+                             flag_menu=menu)
 
-    def _show(self, ctx: Context, iface: str) -> None:
+    def _show(self, ctx: Context, iface: str, flags: Sequence[str] = ("-brief",)) -> None:
         current = netutil.read_sys_mac(iface)
         if current:
             ctx.ui.say(f"{iface} current MAC: {current}"
                        + ("  (locally administered)" if netutil.is_locally_administered(current) else ""))
-        ctx.runner.run(show_command(iface))
+        ctx.runner.run(show_command(iface, flags))
 
     def _set(self, ctx: Context, iface: str, mac: str) -> None:
         ctx.ui.say(f"Setting {iface} -> {mac}")

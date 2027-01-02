@@ -8,20 +8,25 @@ interface back, can be stopped through systemctl if you choose.
 
 from __future__ import annotations
 
-from .base import INTERFACE, Context, Module, service_command, while_down
+from .base import INTERFACE, Context, FlagMenu, Module, service_command, while_down
+from .flag_lists import IP_ADDRESS, IP_LINK
 from ..core import netutil
+from ..core.flags import Choice
 
-LIST_COMMANDS = (["iw", "dev"], ["ip", "-brief", "link"])
 FIND_COMMAND = ["iw", "dev"]
 FIND_STEP = (FIND_COMMAND, "finds your wireless interfaces")
+
+
+def list_commands(flags: Choice) -> list[list[str]]:
+    return [["iw", "dev"], ["ip", *flags.args(), "link"]]
 
 
 def info_command(iface: str) -> list[str]:
     return ["iw", "dev", iface, "info"]
 
 
-def details_commands(iface: str) -> list[list[str]]:
-    return [info_command(iface), ["ip", "addr", "show", "dev", iface]]
+def details_commands(iface: str, flags: Choice) -> list[list[str]]:
+    return [info_command(iface), ["ip", *flags.args(), "addr", "show", "dev", iface]]
 
 
 def state_command(iface: str, state: str) -> list[str]:
@@ -39,8 +44,12 @@ class InterfacesModule(Module):
     required_tools = ("ip", "iw")
 
     def run(self, ctx: Context) -> None:
-        if not self.tools_ready(ctx):
-            return
+        menus = {
+            0: ctx.flag_menu("List interfaces", IP_LINK, {"-brief": ""}, list_commands, shown=1),
+            1: ctx.flag_menu("Show interface details", IP_ADDRESS, {},
+                             lambda flags: [FIND_STEP, *details_commands(INTERFACE, flags)],
+                             shown=2),
+        }
         while True:
             choice = ctx.menu(
                 self.title,
@@ -52,14 +61,17 @@ class InterfacesModule(Module):
                     "Enable monitor mode",
                     "Disable monitor mode (back to managed)",
                 ],
+                # All of them use iw, if only to find the interface.
+                needs_tools=[("ip", "iw")] * 6,
                 needs_sudo=(2, 3, 4, 5),
+                flag_menus=menus,
             )
             if choice == -1:
                 return
             if choice == 0:
-                self._list(ctx)
+                self._list(ctx, menus[0])
             elif choice == 1:
-                self._details(ctx)
+                self._details(ctx, menus[1])
             elif choice == 2:
                 self._set_state(ctx, "up")
             elif choice == 3:
@@ -75,21 +87,21 @@ class InterfacesModule(Module):
         ifaces = [i["interface"] for i in netutil.parse_iw_dev(res.stdout)]
         if not ifaces:
             return ctx.ask_value("No wireless interface detected. Enter one manually: ",
-                                 history="interface")
+                                 history="interface", back="0")
         idx = ctx.ui.menu("Select interface", ifaces)
         return None if idx == -1 else ifaces[idx]
 
-    def _list(self, ctx: Context) -> None:
-        ctx.preview(*LIST_COMMANDS)
-        for command in LIST_COMMANDS:
+    def _list(self, ctx: Context, menu: FlagMenu) -> None:
+        ctx.preview(*menu.commands())
+        for command in menu.commands():
             ctx.runner.run(command)
 
-    def _details(self, ctx: Context) -> None:
-        ctx.preview(FIND_STEP, *details_commands(INTERFACE))
+    def _details(self, ctx: Context, menu: FlagMenu) -> None:
+        ctx.preview(*menu.commands())
         iface = self._pick_interface(ctx)
         if not iface:
             return
-        for command in details_commands(iface):
+        for command in details_commands(iface, menu.choice):
             ctx.runner.run(command)
 
     def _set_state(self, ctx: Context, state: str) -> None:

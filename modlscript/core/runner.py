@@ -2,7 +2,7 @@
 
 One rule: commands are always built and executed as argument lists, never as
 a shell string. This removes shell-injection surprises. Every command is shown
-before it runs. Nothing is saved to disk.
+before it runs. Nothing is saved to disk, except by a flag the user ticked for it.
 
 While a command runs, q stops it and returns a Result with stopped=True. For
 this to work the command gets its own session and no keyboard, so a tool that
@@ -69,8 +69,8 @@ class Result:
 
 def _reads_keys(argv: Sequence[str]) -> bool:
     """True for nmap, run directly or through torsocks."""
-    if argv[0] == "torsocks" and len(argv) > 1:
-        argv = argv[1:]
+    if argv[0] == "torsocks":  # its own flags, if any, come before the command
+        argv = [a for a in argv[1:] if not a.startswith("-")] or argv
     return argv[0] in KEY_TOOLS
 
 
@@ -105,7 +105,7 @@ class CommandRunner:
         suffix = ""
         if interactive:
             suffix = "   (q is off: this command has the keyboard)"
-        elif not capture and argv[0] not in QUICK_TOOLS and _terminal_fd() is not None:
+        elif not capture and argv[0] not in QUICK_TOOLS and terminal_fd() is not None:
             suffix = f"   (press {_stop_hint(argv, '')})"
         print(f"+ {res.display()}{suffix}", flush=True)
 
@@ -122,7 +122,7 @@ class CommandRunner:
 
     def _execute(self, res: Result, *, capture: bool, interactive: bool) -> None:
         """Start the command and wait for it to end or be stopped."""
-        tty_fd = _terminal_fd()
+        tty_fd = terminal_fd()
         watch = tty_fd is not None and not capture and not interactive
         pipe = subprocess.PIPE if capture else None
         proc = None
@@ -156,7 +156,7 @@ class CommandRunner:
                     res.returncode = proc.returncode
 
 
-def _terminal_fd() -> Optional[int]:
+def terminal_fd() -> Optional[int]:
     """stdin's descriptor if it is a terminal we currently control, else None."""
     if termios is None:
         return None

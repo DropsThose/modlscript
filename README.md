@@ -5,7 +5,7 @@ old "lazy script" for Kali. You pick what you want from a menu and it runs the
 command for you, so you don't have to remember all the flags.
 
 It shows you every command it runs, and it doesn't write logs or anything else
-to disk.
+to disk unless you choose to save a command's output.
 
 ## What it does
 
@@ -15,6 +15,8 @@ to disk.
 - **Web recon:** WHOIS, DNS, HTTP headers, web service scan
 - **Tor:** check your public IP, start or stop Tor, run lookups, scans and SSH
   through it
+- **Flags:** pick extra flags from a menu that tells you what each one does
+- **Saving:** save a command's output to a file if you want to
 
 ## Install
 
@@ -73,20 +75,21 @@ ml --check     # see if any tools are missing
 ml --dry-run   # show the commands without running them
 ```
 
-You only need `sudo` to change a MAC, turn an interface on or off, or use monitor
-mode. Those are marked `(needs sudo)` in the menu if you start it without. nmap
-also works better with `sudo`, especially for finding devices on your local
-network.
+Some commands and flags need `sudo`. If you start it without, they're marked
+`(needs sudo)` in the menu.
 
 ## Keys
 
-| Key    | What it does                                                   |
-|--------|----------------------------------------------------------------|
-| `q`    | Stops the running command and goes back to the menu            |
-| `0`    | Goes back a menu, or quits from the main menu                  |
-| Ctrl+C | Closes the script completely                                   |
-| space  | Shows progress during an nmap scan                             |
-| arrows | Move the cursor and bring back what you typed earlier          |
+| Key    | What it does                                                                                |
+|--------|---------------------------------------------------------------------------------------------|
+| `q`    | Stops the running command and goes back to the menu                                         |
+| `0`    | Goes back a menu or cancels a target prompt, or quits from the main menu                    |
+| `f`    | Opens the flag menu when it asks for a target. From a menu, add it to the number, like `2f` |
+| Enter  | Uses the last target again, shown in brackets                                               |
+| Ctrl+L | Clears the screen and shows the menu again                                                  |
+| Ctrl+C | Closes the script completely                                                                |
+| space  | Shows progress during an nmap scan                                                          |
+| arrows | Move the cursor and bring back what you typed earlier                                       |
 
 If you're logged in over SSH, type `exit` to leave. `q` and Ctrl+C go to the
 remote machine instead.
@@ -96,9 +99,9 @@ remote machine instead.
 - Start Tor before you scan through it. If it isn't running, nmap reports every
   port as closed.
 - Tor isn't a reliable way to hide an nmap scan.
-- The script doesn't save anything, but other programs may keep their own records.
-  For example, SSH remembers the servers you connect to, and your system logs
-  `sudo` commands.
+- The script doesn't save anything unless you ask it to, but other programs may
+  keep their own records. For example, SSH remembers the servers you connect to,
+  and your system logs `sudo` commands.
 
 ## Credit
 

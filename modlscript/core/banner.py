@@ -24,12 +24,14 @@ KEYS_TEXT = (
     "  space   show progress while nmap is scanning\n"
     "  arrows  edit what you are typing; up and down recall earlier answers\n"
     "  0       go back, or quit from the main menu\n"
+    "  Ctrl+L  clear the screen and show the menu again\n"
     "  Ctrl+C  close modlscript completely (except while logged in over SSH)\n"
     "  exit    type this to leave SSH; q and Ctrl+C do not work there"
 )
 
 
 SUDO_MARK = "(needs sudo)"
+MISSING_MARK = "(not installed)"
 
 
 def sudo_status(is_root: bool) -> str:
