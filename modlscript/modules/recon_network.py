@@ -15,6 +15,10 @@ PRESETS = [
 ]
 
 
+def scan_command(flags: list[str], target: str) -> list[str]:
+    return ["nmap", *flags, target]
+
+
 class NetworkReconModule(Module):
     key = "recon_net"
     title = "Network recon"
@@ -28,8 +32,9 @@ class NetworkReconModule(Module):
             choice = ctx.ui.menu(self.title, [name for name, _ in PRESETS])
             if choice == -1:
                 return
+            _, flags = PRESETS[choice]
+            ctx.preview(scan_command(flags, "<target>"))
             target = ctx.ask_target("Target (IP, CIDR, or host): ", host_networks=True)
             if target is None:
                 continue
-            _, flags = PRESETS[choice]
-            ctx.runner.run(["nmap", *flags, target.host])
+            ctx.runner.run(scan_command(flags, target.host))

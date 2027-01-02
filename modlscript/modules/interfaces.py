@@ -8,8 +8,28 @@ interface back, can be stopped through systemctl if you choose.
 
 from __future__ import annotations
 
-from .base import Context, Module
+from .base import INTERFACE, Context, Module, service_command, while_down
 from ..core import netutil
+
+LIST_COMMANDS = (["iw", "dev"], ["ip", "-brief", "link"])
+FIND_COMMAND = ["iw", "dev"]
+FIND_STEP = (FIND_COMMAND, "finds your wireless interfaces")
+
+
+def info_command(iface: str) -> list[str]:
+    return ["iw", "dev", iface, "info"]
+
+
+def details_commands(iface: str) -> list[list[str]]:
+    return [info_command(iface), ["ip", "addr", "show", "dev", iface]]
+
+
+def state_command(iface: str, state: str) -> list[str]:
+    return ["ip", "link", "set", "dev", iface, state]
+
+
+def mode_command(iface: str, mode: str) -> list[str]:
+    return ["iw", "dev", iface, "set", "type", mode]
 
 
 class InterfacesModule(Module):
@@ -51,7 +71,7 @@ class InterfacesModule(Module):
 
     # -- helpers ---------------------------------------------------------
     def _pick_interface(self, ctx: Context) -> str | None:
-        res = ctx.runner.run(["iw", "dev"], capture=True)
+        res = ctx.runner.run(FIND_COMMAND, capture=True)
         ifaces = [i["interface"] for i in netutil.parse_iw_dev(res.stdout)]
         if not ifaces:
             return ctx.ask_value("No wireless interface detected. Enter one manually: ",
@@ -60,23 +80,33 @@ class InterfacesModule(Module):
         return None if idx == -1 else ifaces[idx]
 
     def _list(self, ctx: Context) -> None:
-        ctx.runner.run(["iw", "dev"])
-        ctx.runner.run(["ip", "-brief", "link"])
+        ctx.preview(*LIST_COMMANDS)
+        for command in LIST_COMMANDS:
+            ctx.runner.run(command)
 
     def _details(self, ctx: Context) -> None:
+        ctx.preview(FIND_STEP, *details_commands(INTERFACE))
         iface = self._pick_interface(ctx)
         if not iface:
             return
-        ctx.runner.run(["iw", "dev", iface, "info"])
-        ctx.runner.run(["ip", "addr", "show", "dev", iface])
+        for command in details_commands(iface):
+            ctx.runner.run(command)
 
     def _set_state(self, ctx: Context, state: str) -> None:
+        ctx.preview(FIND_STEP, state_command(INTERFACE, state))
         iface = self._pick_interface(ctx)
         if not iface:
             return
-        ctx.runner.run(["ip", "link", "set", "dev", iface, state])
+        ctx.runner.run(state_command(iface, state))
 
     def _monitor(self, ctx: Context, enable: bool) -> None:
+        mode = "monitor" if enable else "managed"
+        commands = [*while_down(INTERFACE, mode_command(INTERFACE, mode)),
+                    info_command(INTERFACE)]
+        # NetworkManager is stopped before the change, or started again after it.
+        manager = (service_command("stop" if enable else "start", "NetworkManager"),
+                   "only if you say yes")
+        ctx.preview(FIND_STEP, *([manager, *commands] if enable else [*commands, manager]))
         iface = self._pick_interface(ctx)
         if not iface:
             return
@@ -85,8 +115,7 @@ class InterfacesModule(Module):
         ):
             if ctx.service("stop", "NetworkManager").stopped:
                 return
-        mode = "monitor" if enable else "managed"
-        ctx.change_while_down(iface, ["iw", "dev", iface, "set", "type", mode])
-        ctx.runner.run(["iw", "dev", iface, "info"])
+        ctx.change_while_down(iface, mode_command(iface, mode))
+        ctx.runner.run(info_command(iface))
         if not enable and ctx.ui.confirm("Restart NetworkManager?", default=True):
             ctx.service("start", "NetworkManager")

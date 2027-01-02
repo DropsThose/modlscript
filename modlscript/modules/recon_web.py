@@ -8,6 +8,21 @@ nothing unvetted pulled in.
 from __future__ import annotations
 
 from .base import Context, Module
+from ..core.netutil import Target
+
+# Stands for the answer that has not been typed yet, in a preview.
+DOMAIN = Target("<domain>", "https://<domain>")
+
+# Each option's name and the commands it runs.
+ACTIONS = [
+    ("WHOIS registration", lambda t: [["whois", t.host]]),
+    ("DNS records (A/AAAA/MX/NS/TXT)",
+     lambda t: [["dig", "+noall", "+answer", t.host, rtype]
+                for rtype in ("A", "AAAA", "MX", "NS", "TXT")]),
+    ("HTTP response headers", lambda t: [["curl", "-sSIL", t.url]]),
+    ("Web service & version scan",
+     lambda t: [["nmap", "-sV", "-p", "80,443,8080,8443", t.host]]),
+]
 
 
 class WebReconModule(Module):
@@ -20,28 +35,14 @@ class WebReconModule(Module):
         if not self.tools_ready(ctx):
             return
         while True:
-            choice = ctx.ui.menu(
-                self.title,
-                [
-                    "WHOIS registration",
-                    "DNS records (A/AAAA/MX/NS/TXT)",
-                    "HTTP response headers",
-                    "Web service & version scan",
-                ],
-            )
+            choice = ctx.ui.menu(self.title, [name for name, _ in ACTIONS])
             if choice == -1:
                 return
+            _, commands = ACTIONS[choice]
+            ctx.preview(*commands(DOMAIN))
             target = ctx.ask_target("Domain or host: ")
             if target is None:
                 continue
-            domain = target.host
-            if choice == 0:
-                ctx.runner.run(["whois", domain])
-            elif choice == 1:
-                for rtype in ("A", "AAAA", "MX", "NS", "TXT"):
-                    if ctx.runner.run(["dig", "+noall", "+answer", domain, rtype]).stopped:
-                        break
-            elif choice == 2:
-                ctx.runner.run(["curl", "-sSIL", target.url])
-            elif choice == 3:
-                ctx.runner.run(["nmap", "-sV", "-p", "80,443,8080,8443", domain])
+            for command in commands(target):
+                if ctx.runner.run(command).stopped:
+                    break

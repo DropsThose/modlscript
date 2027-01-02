@@ -3,19 +3,44 @@
 Adding a capability is: subclass Module, set key/title/required tools, implement
 run(ctx), and register it in registry.py. The menu is built from the registry,
 so new modules appear automatically.
+
+Every option shows its commands with ctx.preview() as soon as it is picked,
+before it asks for anything. Build each command in one place and use that for
+both the preview and the run, so the two always match.
 """
 
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 from dataclasses import dataclass, field
-from typing import Callable, Optional, Sequence
+from typing import Callable, Optional, Sequence, Union
 
 from ..core import deps, netutil
 from ..core.banner import SUDO_MARK
 from ..core.runner import CommandRunner, Result
 from ..core.ui import UI
+
+# Stands for an interface that has not been chosen yet, in a preview.
+INTERFACE = "<interface>"
+
+
+def service_command(action: str, name: str) -> list[str]:
+    return ["systemctl", action, name]
+
+
+def while_down(iface: str, change: Sequence[str]) -> list[list[str]]:
+    """The commands that take an interface down, change it and bring it back up."""
+    link = ["ip", "link", "set", "dev", iface]
+    return [[*link, "down"], list(change), [*link, "up"]]
+
+
+def _preview_line(command: Union[Sequence[str], tuple[Sequence[str], str]]) -> str:
+    argv, note = command if isinstance(command, tuple) else (command, "")
+    # Quoted like the line printed when it runs, except for <placeholders>.
+    line = " ".join(a if "<" in a else shlex.quote(a) for a in argv)
+    return f"{line}   ({note})" if note else line
 
 
 @dataclass
@@ -41,6 +66,17 @@ class Context:
                 return choice
             self.ui.say(f"'{options[choice]}' needs sudo, so nothing was run.\n"
                         "To use it, quit and start modlscript again with sudo (sudo ml).\n")
+
+    def preview(self, *commands: Union[Sequence[str], tuple[Sequence[str], str]]) -> None:
+        """Show what the chosen option runs, with <placeholders> for what is not known yet.
+
+        Each command is an argument list, or (argument list, note).
+        """
+        lines = [_preview_line(c) for c in commands]
+        if len(lines) == 1:
+            self.ui.say(f"Command: {lines[0]}")
+        else:
+            self.ui.say("\n  ".join(["Commands:", *lines]))
 
     def ask_value(self, prompt: str, *, history: str) -> Optional[str]:
         """Ask for something that goes into a command. None means back to the menu.
@@ -78,19 +114,19 @@ class Context:
 
         Stopping part-way, with q or Ctrl+C, must not leave the interface down.
         """
-        link = ["ip", "link", "set", "dev", iface]
+        down, change, up = while_down(iface, change)
         try:
-            if not self.runner.run([*link, "down"]).stopped:
+            if not self.runner.run(down).stopped:
                 self.runner.run(change)
         finally:
-            self.runner.run([*link, "up"])
+            self.runner.run(up)
 
     def service(self, action: str, name: str) -> Result:
         """Start or stop a systemd service.
 
         Without root, systemctl asks for a password, so it needs the keyboard.
         """
-        return self.runner.run(["systemctl", action, name], interactive=not self.is_root)
+        return self.runner.run(service_command(action, name), interactive=not self.is_root)
 
 
 class Module:

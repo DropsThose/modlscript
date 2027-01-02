@@ -375,5 +375,87 @@ class SudoTests(unittest.TestCase):
         self.assertIn("without sudo", sudo_status(False))
 
 
+class PreviewTests(unittest.TestCase):
+    """Each option shows its commands before asking anything, and runs those."""
+
+    PERMANENT = "00:00:5e:00:53:01"
+    FILL = {"<interface>": "wlan0", "<domain>": "example.com", "<target>": "10.0.0.0/24",
+            "<MAC>": "02:00:00:00:00:05", "<permanent MAC>": PERMANENT,
+            "<user>": "me", "<host>": "example.com"}
+    TARGET, DOMAIN = FILL["<target>"], FILL["<domain>"]
+    # Module, menu choices up to the option, the answers it asks for.
+    CASES = [
+        ("interfaces", "1", []), ("interfaces", "2", ["1"]), ("interfaces", "3", ["1"]),
+        ("interfaces", "4", ["1"]), ("interfaces", "5", ["1", "y"]),
+        ("interfaces", "6", ["1", "y"]),
+        ("mac", "1", ["wlan0"]), ("mac", "2", ["wlan0"]),
+        ("mac", "3", ["wlan0", FILL["<MAC>"]]), ("mac", "4", ["wlan0"]),
+        ("recon_net", "1", [TARGET]), ("recon_net", "2", [TARGET]),
+        ("recon_net", "3", [TARGET]), ("recon_net", "4", [TARGET]),
+        ("recon_web", "1", [DOMAIN]), ("recon_web", "2", [DOMAIN]),
+        ("recon_web", "3", [DOMAIN]), ("recon_web", "4", [DOMAIN]),
+        ("anon", "1", []), ("anon", "2", []), ("anon", "3", []), ("anon", "4", []),
+        ("anon", "51", []), ("anon", "52", [DOMAIN]), ("anon", "53", [DOMAIN]),
+        ("anon", "54", [TARGET, "y"]), ("anon", "55", ["me@" + DOMAIN]),
+    ]
+
+    def _run(self, key, choices, answers):
+        """Returns what happened in order: ("say" | "ask" | "run", text)."""
+        events = []
+        replies = iter([*choices, *answers, *"0" * len(choices)])
+        permanent = self.PERMANENT
+
+        class FakeRunner(CommandRunner):
+            def run(self, argv, **kwargs):
+                res = Result(argv=list(argv), returncode=int("api.ipify" in argv[-1]))
+                if argv == ["iw", "dev"]:
+                    res.stdout = "Interface wlan0"
+                elif argv[0] == "ethtool":
+                    res.stdout = f"Permanent address: {permanent}"
+                events.append(("run", res.display()))
+                return res
+
+        def reply(prompt):
+            events.append(("ask", prompt))
+            return next(replies)
+
+        ctx = Context(runner=FakeRunner(),
+                      ui=UI(input_fn=reply, output_fn=lambda text: events.append(("say", text))),
+                      which=lambda b: "/usr/bin/" + b, is_root=True)
+        with mock.patch.object(netutil, "read_sys_mac", return_value="02:00:00:00:00:01"):
+            {m.key: m for m in build_modules()}[key].run(ctx)
+        self.assertIsNone(next(replies, None), "not every answer was used")
+        return events
+
+    def test_every_option_is_covered(self):
+        menus = {"interfaces": 6, "mac": 4, "recon_net": 4, "recon_web": 4, "anon": 9}
+        self.assertEqual({m.key for m in build_modules()}, set(menus))
+        for key, count in menus.items():
+            self.assertEqual(sum(case[0] == key for case in self.CASES), count)
+
+    def test_preview_comes_first_and_matches_what_runs(self):
+        for key, choices, answers in self.CASES:
+            with self.subTest(key=key, choices=choices):
+                events = self._run(key, choices, answers)
+                asked = [i for i, (kind, _) in enumerate(events) if kind == "ask"]
+                kind, shown = events[asked[len(choices) - 1] + 1]
+                self.assertEqual(kind, "say")
+                self.assertRegex(shown, "^Commands?:")
+                lines = shown.partition(":")[2].strip().split("\n")
+                lines = [line.strip().partition("   (")[0] for line in lines]
+                for placeholder, value in self.FILL.items():
+                    lines = [line.replace(placeholder, value) for line in lines]
+                self.assertEqual(lines, [text for kind, text in events if kind == "run"])
+
+    def test_placeholder_is_readable(self):
+        events = self._run("recon_web", "1", [self.DOMAIN])
+        self.assertIn(("say", "Command: whois <domain>"), events)
+
+    def test_empty_answer_goes_back_without_running(self):
+        for key, choices in (("recon_web", "1"), ("recon_net", "1"), ("mac", "2"), ("anon", "54")):
+            with self.subTest(key=key):
+                self.assertNotIn("run", [kind for kind, _ in self._run(key, choices, [""])])
+
+
 if __name__ == "__main__":
     unittest.main()
